@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Gift, Snowflake, Users, Sparkles, Camera, ArrowRight, ShieldCheck, Copy, RefreshCw, X, Heart, WandSparkles } from "lucide-react";
+import { Gift, Users, Sparkles, Camera, ArrowRight, ShieldCheck, Copy, RefreshCw, X, WandSparkles } from "lucide-react";
 
 type Person = { id:string; name:string; wish:string; photo:string; code:string; createdAt:string };
 type Pair = { giverId:string; receiverId:string };
@@ -18,7 +18,6 @@ export default function App() {
   const [lookupName,setLookupName] = useState("");
   const [lookupCode,setLookupCode] = useState("");
   const [revealed,setRevealed] = useState<Person|null>(null);
-  const [adminOpen,setAdminOpen] = useState(false);
 
   useEffect(()=>{ localStorage.setItem(KEY,JSON.stringify(db)); },[db]);
   const sorted = useMemo(()=>[...db.people].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),[db.people]);
