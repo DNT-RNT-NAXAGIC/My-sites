@@ -1,81 +1,310 @@
-import { useEffect, useMemo, useState } from "react";
-import { Gift, Users, Sparkles, Camera, ArrowRight, ShieldCheck, Copy, RefreshCw, X, WandSparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import imageCompression from "browser-image-compression";
+import {
+  ArrowRight, Camera, Check, Copy, Gift, LogOut, RefreshCw, ShieldCheck,
+  Sparkles, Users, WandSparkles, X
+} from "lucide-react";
+import { supabase, EVENT_CODE, PHOTO_BUCKET } from "./lib/supabase";
 
-type Person = { id:string; name:string; wish:string; photo:string; code:string; createdAt:string };
-type Pair = { giverId:string; receiverId:string };
-const KEY = "secret-santa-hy-v1";
-const clean = (s:string) => s.trim().replace(/\s+/g," ").toLocaleLowerCase("hy");
-const makeCode = () => Math.random().toString(36).slice(2,8).toUpperCase();
-const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{"people":[],"pairs":[],"drawn":false}') as {people:Person[];pairs:Pair[];drawn:boolean}; } catch { return {people:[],pairs:[],drawn:false}; } };
+type Tab = "home" | "join" | "people" | "result" | "admin";
+type Participant = { id: string; name: string; wish: string | null; photo_url: string | null };
+type AdminParticipant = { id: string; name: string; wish: string | null; photo_path: string | null; created_at: string };
+type EventStatus = { valid: boolean; status?: "registration" | "drawn"; count?: number };
+const normaliseError = (error: unknown) => error instanceof Error ? error.message : "Սխալ տեղի ունեցավ։ Կրկին փորձեք։";
+const humanError = (message: string) => {
+  const m = message.toLowerCase();
+  if (m.includes("name_taken") || m.includes("duplicate key")) return "Այս անունով մասնակից արդեն գրանցված է։";
+  if (m.includes("invalid_code")) return "Հրավերի կոդը սխալ է։";
+  if (m.includes("registration_closed")) return "Գրանցումն արդեն փակ է։";
+  if (m.includes("invalid_photo")) return "Լուսանկարը չհաջողվեց վերբեռնել։ Փորձեք մեկ այլ նկար։";
+  if (m.includes("wish_too_long")) return "Ցանկությունը պետք է լինի մինչև 300 նիշ։";
+  if (m.includes("invalid_name")) return "Մուտքագրեք անուն և ազգանուն։";
+  if (m.includes("invalid_setup_key")) return "Կազմակերպչի ակտիվացման բանալին սխալ է։";
+  if (m.includes("already_initialized")) return "Կազմակերպչի հաշիվն արդեն ստեղծված է։ Մուտք գործեք։";
+  if (m.includes("invalid login credentials")) return "Էլ․ փոստը կամ գաղտնաբառը սխալ է։";
+  return message;
+};
 
 export default function App() {
-  const [db,setDb] = useState(load);
-  const [tab,setTab] = useState<"home"|"join"|"people"|"result"|"admin">("home");
-  const [name,setName] = useState("");
-  const [wish,setWish] = useState("");
-  const [photo,setPhoto] = useState("");
-  const [notice,setNotice] = useState("");
-  const [lookupName,setLookupName] = useState("");
-  const [lookupCode,setLookupCode] = useState("");
-  const [revealed,setRevealed] = useState<Person|null>(null);
+  const [tab, setTab] = useState<Tab>("home");
+  const [event, setEvent] = useState<EventStatus>({ valid: false });
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [name, setName] = useState("");
+  const [wish, setWish] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [lookupName, setLookupName] = useState("");
+  const [result, setResult] = useState<Participant | null>(null);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [setupKey, setSetupKey] = useState("");
+  const [adminUser, setAdminUser] = useState<string | null>(null);
+  const [adminPeople, setAdminPeople] = useState<AdminParticipant[]>([]);
+  const [adminStatus, setAdminStatus] = useState<"registration" | "drawn">("registration");
 
-  useEffect(()=>{ localStorage.setItem(KEY,JSON.stringify(db)); },[db]);
-  const sorted = useMemo(()=>[...db.people].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),[db.people]);
-  const show = (s:string)=>{setNotice(s); window.setTimeout(()=>setNotice(""),4200);};
-  const fileChange = (f?:File) => {
-    if(!f) return;
-    if(!["image/jpeg","image/png","image/webp"].includes(f.type)){show("Ընտրեք JPG, PNG կամ WebP լուսանկար։");return;}
-    if(f.size>5*1024*1024){show("Լուսանկարը պետք է լինի մինչև 5 ՄԲ։");return;}
-    const reader=new FileReader(); reader.onload=()=>setPhoto(String(reader.result)); reader.readAsDataURL(f);
+  const show = useCallback((message: string) => setNotice(message), []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const refreshStatus = useCallback(async () => {
+    const { data, error } = await supabase.rpc("get_event_status", { p_code: EVENT_CODE });
+    if (error) { show("Չհաջողվեց կապվել խաղի սերվերի հետ։"); return; }
+    setEvent(data as EventStatus);
+  }, [show]);
+
+  const refreshGallery = useCallback(async () => {
+    const { data, error } = await supabase.functions.invoke("santa", {
+      body: { action: "gallery", code: EVENT_CODE }
+    });
+    if (error || data?.error) { show(data?.error === "rate_limited" ? "Շատ հարցումներ են կատարվել։ Փորձեք մի փոքր ուշ։" : "Մասնակիցների ցանկը բեռնել չհաջողվեց։"); return; }
+    setParticipants((data.participants ?? []) as Participant[]);
+    setEvent((current) => ({ ...current, valid: true, status: data.status, count: data.participants?.length ?? 0 }));
+  }, [show]);
+
+  useEffect(() => {
+    void refreshStatus();
+    void refreshGallery();
+  }, [refreshStatus, refreshGallery]);
+
+  useEffect(() => {
+    if (!photo) { setPhotoPreview(""); return; }
+    const url = URL.createObjectURL(photo);
+    setPhotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  const sorted = useMemo(() => [...participants].sort((a, b) => a.name.localeCompare(b.name, "hy")), [participants]);
+
+  const selectPhoto = (file?: File) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { show("Ընտրեք JPG, PNG կամ WebP լուսանկար։"); return; }
+    if (file.size > 10 * 1024 * 1024) { show("Սկզբնական լուսանկարը պետք է լինի մինչև 10 ՄԲ։"); return; }
+    setPhoto(file);
   };
-  const register = () => {
-    const n=name.trim().replace(/\s+/g," ");
-    if(n.length<2){show("Մուտքագրեք ձեր անունը։");return;}
-    if(!photo){show("Ավելացրեք ձեր լուսանկարը։");return;}
-    if(db.drawn){show("Գրանցումն ավարտվել է, վիճակահանությունն արդեն կատարվել է։");return;}
-    if(db.people.some(p=>clean(p.name)===clean(n))){show("Այս անունով մասնակից արդեն գրանցված է։");return;}
-    const person:Person={id:crypto.randomUUID(),name:n,wish:wish.trim().slice(0,300),photo,code:makeCode(),createdAt:new Date().toISOString()};
-    setDb(d=>({...d,people:[...d.people,person]})); setName("");setWish("");setPhoto("");setTab("home");
-    show("Գրանցումը հաջողվեց։ Պահեք ձեր անձնական հրավերի կոդը։");
-    setRevealed(person);
+
+  const register = async () => {
+    if (busy) return;
+    const cleanName = name.trim().replace(/\s+/g, " ");
+    if (cleanName.length < 2) { show("Մուտքագրեք ձեր անունն ու ազգանունը։"); return; }
+    if (!photo) { show("Ավելացրեք ձեր լուսանկարը։"); return; }
+    if (wish.length > 300) { show("Ցանկությունը պետք է լինի մինչև 300 նիշ։"); return; }
+    setBusy(true);
+    try {
+      const compressed = await imageCompression(photo, {
+        maxSizeMB: 0.35, maxWidthOrHeight: 512, useWebWorker: true, fileType: "image/webp"
+      });
+      const fileName = `${crypto.randomUUID()}.webp`;
+      const { data: uploaded, error: uploadError } = await supabase.storage
+        .from(PHOTO_BUCKET)
+        .upload(fileName, compressed, { contentType: "image/webp", upsert: false });
+      if (uploadError) throw uploadError;
+
+      const { data, error } = await supabase.rpc("register_participant", {
+        p_code: EVENT_CODE,
+        p_name: cleanName,
+        p_wish: wish.trim() || null,
+        p_photo_path: uploaded.path
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+
+      setName(""); setWish(""); setPhoto(null); setTab("home");
+      show("Գրանցումը հաջողվեց։ Քո տվյալները պահպանված են ընդհանուր խաղում։");
+      await refreshStatus();
+      await refreshGallery();
+    } catch (error) {
+      show(humanError(normaliseError(error)));
+    } finally {
+      setBusy(false);
+    }
   };
-  const findResult = () => {
-    const p=db.people.find(x=>clean(x.name)===clean(lookupName)&&x.code===lookupCode.trim().toUpperCase());
-    if(!p){show("Անունը կամ հրավերի կոդը սխալ է։");setRevealed(null);return;}
-    if(!db.drawn){show("Վիճակահանությունը դեռ չի կատարվել։");return;}
-    const pair=db.pairs.find(x=>x.giverId===p.id);
-    const target=db.people.find(x=>x.id===pair?.receiverId)||null;
-    setRevealed(target); if(!target)show("Արդյունքը չգտնվեց։");
+
+  const reveal = async () => {
+    if (!lookupName.trim() || busy) { show("Մուտքագրեք ձեր անունը։"); return; }
+    setBusy(true); setResult(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("santa", {
+        body: { action: "reveal", code: EVENT_CODE, name: lookupName.trim() }
+      });
+      if (error) throw error;
+      if (data?.error) {
+        if (data.error === "not_drawn") throw new Error("Վիճակահանությունը դեռ չի կատարվել։");
+        if (data.error === "rate_limited") throw new Error("Շատ փորձեր են կատարվել։ Փորձեք ավելի ուշ։");
+        throw new Error("Անունը չի գտնվել։ Ստուգեք գրությունը։");
+      }
+      setResult({ id: "result", name: data.name, wish: data.wish, photo_url: data.photo_url });
+    } catch (error) { show(humanError(normaliseError(error))); }
+    finally { setBusy(false); }
   };
-  const draw = () => {
-    if(db.people.length<3){show("Վիճակահանության համար անհրաժեշտ է առնվազն 3 մասնակից։");return;}
-    const people=[...db.people].sort(()=>Math.random()-.5);
-    // A random single cycle guarantees no one receives themselves.
-    const pairs=people.map((p,i)=>({giverId:p.id,receiverId:people[(i+1)%people.length].id}));
-    setDb(d=>({...d,pairs,drawn:true})); show("Վիճակահանությունն ավարտված է։");
+
+  const loadAdmin = useCallback(async () => {
+    const { data: isAdmin, error: roleError } = await supabase.rpc("is_admin");
+    if (roleError || !isAdmin) {
+      await supabase.auth.signOut(); setAdminUser(null); setAdminPeople([]);
+      show("Այս հաշիվը կազմակերպչի իրավունք չունի։");
+      return;
+    }
+    const { data: ev, error: eventError } = await supabase
+      .from("events").select("id,status").eq("invite_code", EVENT_CODE).single();
+    if (eventError || !ev) { show("Խաղի տվյալները բեռնել չհաջողվեց։"); return; }
+    const { data: people, error: peopleError } = await supabase
+      .from("participants").select("id,name,wish,photo_path,created_at")
+      .eq("event_id", ev.id).order("created_at", { ascending: true });
+    if (peopleError) { show("Մասնակիցների տվյալները հասանելի չեն։"); return; }
+    setAdminPeople((people ?? []) as AdminParticipant[]);
+    setAdminStatus(ev.status);
+    setAdminUser((await supabase.auth.getUser()).data.user?.email ?? "Կազմակերպիչ");
+  }, [show]);
+
+  const signInAdmin = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email: adminEmail.trim(), password: adminPassword });
+      if (error) throw error;
+      await loadAdmin();
+    } catch (error) { show(humanError(normaliseError(error))); }
+    finally { setBusy(false); }
   };
-  const reset = () => { if(!window.confirm("Մաքրել այս դիտարկիչի փորձնական տվյալները՞"))return; setDb({people:[],pairs:[],drawn:false});setRevealed(null);show("Տեղային տվյալները մաքրված են։"); };
-  const copyCode = async (code:string) => { try { await navigator.clipboard.writeText(code); show("Կոդը պատճենվեց։"); } catch { show("Ձեր հրավերի կոդն է՝ "+code); } };
+
+  const signUpAdmin = async () => {
+    if (busy) return;
+    if (!adminEmail.trim() || adminPassword.length < 12) {
+      show("Մուտքագրեք էլ․ փոստ և առնվազն 12 նիշանոց գաղտնաբառ։"); return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.signUp({ email: adminEmail.trim(), password: adminPassword });
+      if (error) throw error;
+      show("Հաշիվը ստեղծվեց։ Եթե էլ․ փոստի հաստատում պահանջվի, հաստատեք այն, ապա մուտք գործեք։ Կազմակերպչի իրավունքը դեռ պետք է ակտիվացվի։");
+    } catch (error) { show(humanError(normaliseError(error))); }
+    finally { setBusy(false); }
+  };
+
+  const runDraw = async () => {
+    if (busy) return;
+    if (!window.confirm("Կատարե՞լ վիճակահանությունը։ Արդյունքները կպահպանվեն սերվերում։")) return;
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.rpc("admin_run_draw", { p_reset: false });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error === "already_drawn" ? "Վիճակահանությունն արդեն կատարվել է։" : "Չհաջողվեց կատարել վիճակահանությունը։");
+      show("Վիճակահանությունն ավարտված է։ Արդյունքները պահպանվել են։");
+      await loadAdmin(); await refreshStatus();
+    } catch (error) { show(humanError(normaliseError(error))); }
+    finally { setBusy(false); }
+  };
+
+  const deleteParticipant = async (id: string) => {
+    if (!window.confirm("Հեռացնե՞լ այս մասնակցին։ Եթե վիճակահանությունն արդեն արված է, այն կվերաբացվի։")) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc("admin_delete_participant", { p_id: id });
+      if (error) throw error;
+      show("Մասնակիցը հեռացվեց։"); await loadAdmin(); await refreshStatus();
+    } catch (error) { show(humanError(normaliseError(error))); }
+    finally { setBusy(false); }
+  };
+
+  const signOutAdmin = async () => {
+    await supabase.auth.signOut(); setAdminUser(null); setAdminPeople([]);
+  };
+
+  const copyInvite = async () => {
+    const link = `${window.location.origin}${window.location.pathname}?code=${EVENT_CODE}`;
+    try { await navigator.clipboard.writeText(link); show("Խաղի հրավերի հղումը պատճենվեց։"); }
+    catch { show(`Հրավերի կոդը՝ ${EVENT_CODE}`); }
+  };
 
   return <div className="app-shell">
-    <div className="snow-layer" aria-hidden="true">{Array.from({length:26},(_,i)=><i key={i} style={{left:(i*37)%100+"%",animationDelay:(i%9)*-.8+"s",animationDuration:8+(i%7)+"s"}} />)}</div>
-    <header className="topbar"><a className="brand" onClick={()=>setTab("home")}><span className="brand-mark"><Gift size={19}/></span><span>ԳԱՂՏՆԻ ՍԱՆՏԱ<small>Տոնական գաղտնիքների խաղ</small></span></a><nav><button className={tab==="people"?"active":""} onClick={()=>setTab("people")}>Մասնակիցներ</button><button className="nav-join" onClick={()=>setTab("join")}>Մասնակցել <ArrowRight size={15}/></button></nav></header>
+    <div className="snow-layer" aria-hidden="true">{Array.from({ length: 26 }, (_, i) => <i key={i} style={{ left: (i * 37) % 100 + "%", animationDelay: (i % 9) * -0.8 + "s", animationDuration: 8 + (i % 7) + "s" }} />)}</div>
+    <header className="topbar">
+      <button className="brand" onClick={() => setTab("home")}><span className="brand-mark"><Gift size={19} /></span><span>ԳԱՂՏՆԻ ՍԱՆՏԱ<small>Տոնական գաղտնիքների խաղ</small></span></button>
+      <nav>
+        <button className={tab === "people" ? "active" : ""} onClick={() => { setTab("people"); void refreshGallery(); }}>Մասնակիցներ</button>
+        <button className="nav-join" onClick={() => setTab("join")}>Մասնակցել <ArrowRight size={15} /></button>
+      </nav>
+    </header>
+
     <main>
-      {tab==="home" && <section className="hero">
-        <div className="hero-copy"><div className="eyebrow"><Sparkles size={14}/> ՏՈՆԱԿԱՆ ՀՐԱՎԵՐ</div><h1>Նվիրիր<br/><em>գաղտնի</em> ժպիտ։</h1><p className="lead">Միացիր ընկերներիդ, մասնակցիր գաղտնի վիճակահանությանը և դարձիր ինչ-որ մեկի Սանտան։</p>
-          <div className="hero-actions"><button className="primary" onClick={()=>setTab("join")}>Մասնակցել <ArrowRight size={17}/></button><button className="secondary" onClick={()=>setTab("result")}>Ստանալ Սանտա <Gift size={17}/></button></div>
-          <div className="stats"><div><b>{db.people.length}</b><span>մասնակից</span></div><div><b>{db.drawn?"✓":"…"}</b><span>վիճակահանություն</span></div><div><b>1:1</b><span>գաղտնի նվեր</span></div></div>
+      {tab === "home" && <section className="hero">
+        <div className="hero-copy">
+          <div className="eyebrow"><Sparkles size={14} /> ՏՈՆԱԿԱՆ ՀՐԱՎԵՐ</div>
+          <h1>Նվիրիր<br /><em>գաղտնի</em> ժպիտ։</h1>
+          <p className="lead">Միացիր ընկերներիդ, մասնակցիր գաղտնի վիճակահանությանը և դարձիր ինչ-որ մեկի Սանտան։</p>
+          <div className="hero-actions">
+            <button className="primary" onClick={() => setTab("join")}>Մասնակցել <ArrowRight size={17} /></button>
+            <button className="secondary" onClick={() => setTab("result")}>Ստանալ Սանտա <Gift size={17} /></button>
+          </div>
+          <div className="stats">
+            <div><b>{event.valid ? event.count ?? 0 : "…"}</b><span>մասնակից</span></div>
+            <div><b>{event.status === "drawn" ? "✓" : "…"}</b><span>վիճակահանություն</span></div>
+            <div><b>1:1</b><span>գաղտնի նվեր</span></div>
+          </div>
+          <div className="invite-strip"><span>Խաղի կոդ՝ <b>{EVENT_CODE}</b></span><button onClick={copyInvite}><Copy size={15} /> Պատճենել հրավերը</button></div>
         </div>
         <div className="hero-art"><div className="halo"></div><div className="star s1">✦</div><div className="star s2">✧</div><div className="tree"><div className="tree-top">✦</div><div className="tree-layer l1"></div><div className="tree-layer l2"></div><div className="tree-layer l3"></div><div className="tree-trunk"></div><span className="ornament o1"></span><span className="ornament o2"></span><span className="ornament o3"></span></div><div className="gift-box"><div className="ribbon"></div><div className="bow">∞</div></div><div className="snow-glow"></div></div>
       </section>}
-      {tab==="join" && <section className="panel-wrap"><div className="panel-head"><span className="eyebrow">ՔԱՅԼ 01 / 01</span><h2>Միացիր խաղին</h2><p>Լրացրու տվյալներդ և պահիր քո անձնական կոդը։</p></div><div className="form-grid"><div className="photo-upload"><label htmlFor="photo-input" className="photo-drop">{photo?<img src={photo} alt="Նախադիտում"/>:<><Camera size={28}/><b>Ավելացնել լուսանկար</b><span>JPG, PNG կամ WebP · մինչև 5 ՄԲ</span></>}</label><input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>fileChange(e.target.files?.[0])}/><small>Լուսանկարը կերևա մասնակիցների պատկերասրահում։</small></div><div className="fields"><label>Անուն և ազգանուն<input value={name} onChange={e=>setName(e.target.value)} placeholder="Օրինակ՝ Անի Հովհաննիսյան" maxLength={70}/></label><label>Նվերի ցանկություն <span className="optional">ոչ պարտադիր</span><textarea value={wish} onChange={e=>setWish(e.target.value)} maxLength={300} placeholder="Ի՞նչ նվեր կուզենայիր ստանալ։"/><small className="counter">{wish.length}/300</small></label><button className="primary full" onClick={register} disabled={db.drawn}>Գրանցվել <ArrowRight size={17}/></button><p className="privacy"><ShieldCheck size={15}/> Տվյալները պահվում են այս սարքի դիտարկիչում՝ փորձնական ռեժիմում։</p></div></div></section>}
-      {tab==="people" && <section className="panel-wrap"><div className="panel-head"><span className="eyebrow">ՄԵՐ ԹԻՄԸ</span><h2>Մասնակիցներ</h2><p>Նոր մարդիկ, նոր գաղտնիքներ և մեկ մեծ տոնական խաղ։</p></div>{sorted.length?<div className="people-grid">{sorted.map(p=><article className="person-card" key={p.id}><img src={p.photo} alt=""/><div><b>{p.name}</b><span>Մասնակից</span></div></article>)}</div>:<div className="empty"><Users size={32}/><b>Դեռ մասնակիցներ չկան</b><span>Դարձիր առաջին մասնակիցը։</span><button className="secondary" onClick={()=>setTab("join")}>Մասնակցել</button></div>}</section>}
-      {tab==="result" && <section className="panel-wrap result-wrap"><div className="panel-head"><span className="eyebrow">ԳԱՂՏՆԻՔԻ ԲԱՑԱՀԱՅՏՈՒՄ</span><h2>Ո՞վ է քո Սանտան</h2><p>Մուտքագրիր գրանցման ժամանակ ստացած անունն ու անձնական կոդը։</p></div><div className="lookup"><label>Քո անունը<input value={lookupName} onChange={e=>setLookupName(e.target.value)} placeholder="Անուն և ազգանուն"/></label><label>Հրավերի կոդը<input value={lookupCode} onChange={e=>setLookupCode(e.target.value.toUpperCase())} placeholder="Օրինակ՝ A1B2C3" maxLength={6}/></label><button className="primary full" onClick={findResult}>Բացել նվերը <Gift size={17}/></button></div>{revealed && db.drawn && <div className="reveal-card"><div className="reveal-glow"></div><span>ԴՈՒ ՆՎԵՐ ԵՍ ՊԱՏՐԱՍՏՈՒՄ</span><img src={revealed.photo} alt=""/><h3>{revealed.name}</h3><p>{revealed.wish||"Ամենակարևորը՝ նվերը պատրաստիր սիրով։"}</p><div className="secret-note">Պահպանիր գաղտնիքը 🤫</div></div>}</section>}
-      {tab==="admin" && <section className="panel-wrap"><div className="panel-head"><span className="eyebrow">ԿԱԶՄԱԿԵՐՊԻՉ</span><h2>Կառավարման վահանակ</h2><p>Փորձնական կառավարման գործիքներ։</p></div><div className="admin-actions"><div className="admin-stat"><b>{db.people.length}</b><span>մասնակից</span></div><div className="admin-stat"><b>{db.drawn?"Կատարված":"Սպասում է"}</b><span>վիճակահանություն</span></div><button className="primary" disabled={db.drawn||db.people.length<3} onClick={()=>{if(window.confirm("Կատարե՞լ վիճակահանությունը։ Այս փորձնական տարբերակում գործողությունը վերջնական է։"))draw();}}>Կատարել վիճակահանություն <WandSparkles size={17}/></button><button className="secondary" onClick={reset}><RefreshCw size={16}/> Մաքրել փորձնական տվյալները</button></div><div className="admin-list">{sorted.map(p=><div className="admin-row" key={p.id}><img src={p.photo}/><div><b>{p.name}</b><small>{p.wish||"Ցանկություն չի նշվել"}</small></div><button onClick={()=>copyCode(p.code)} title="Պատճենել հրավերի կոդը"><Copy size={16}/></button><code>{p.code}</code></div>)}</div>{db.drawn&&<div className="warning">Կազմակերպչի վահանակում բոլոր զույգերը տեսանելի են։ Սա գաղտնիությունը պահպանող իրական սերվերային ռեժիմ չէ։</div>}</section>}
+
+      {tab === "join" && <section className="panel-wrap">
+        <div className="panel-head"><span className="eyebrow">ԳՐԱՆՑՈՒՄ</span><h2>Միացիր խաղին</h2><p>Լրացրու տվյալներդ։ Դրանք կպահպանվեն ընդհանուր խաղի սերվերում։</p></div>
+        <div className="form-grid">
+          <div className="photo-upload">
+            <label htmlFor="photo-input" className="photo-drop">{photoPreview ? <img src={photoPreview} alt="Նախադիտում" /> : <><Camera size={28} /><b>Ավելացնել լուսանկար</b><span>JPG, PNG կամ WebP · մինչև 10 ՄԲ</span></>}</label>
+            <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => selectPhoto(e.target.files?.[0])} />
+            <small>Լուսանկարը կսեղմվի և կպահպանվի մասնավոր պահոցում։</small>
+          </div>
+          <div className="fields">
+            <label>Անուն և ազգանուն<input value={name} onChange={e => setName(e.target.value)} placeholder="Օրինակ՝ Անի Հովհաննիսյան" maxLength={60} /></label>
+            <label>Նվերի ցանկություն <span className="optional">ոչ պարտադիր</span><textarea value={wish} onChange={e => setWish(e.target.value)} maxLength={300} placeholder="Ի՞նչ նվեր կուզենայիր ստանալ։" /><small className="counter">{wish.length}/300</small></label>
+            <button className="primary full" onClick={register} disabled={busy || event.status === "drawn"}>{busy ? "Պահպանվում է…" : "Գրանցվել"} <ArrowRight size={17} /></button>
+            <p className="privacy"><ShieldCheck size={15} /> Անունը պետք է եզակի լինի։ Լուսանկարը հասանելի է միայն ստորագրված հղմամբ։</p>
+          </div>
+        </div>
+      </section>}
+
+      {tab === "people" && <section className="panel-wrap">
+        <div className="panel-head"><span className="eyebrow">ՄԵՐ ԹԻՄԸ</span><h2>Մասնակիցներ</h2><p>Ցանկը բեռնվում է ընդհանուր սերվերից։</p></div>
+        {sorted.length ? <div className="people-grid">{sorted.map(p => <article className="person-card" key={p.id}>{p.photo_url ? <img src={p.photo_url} alt="" /> : <div className="person-placeholder"><Gift /></div>}<div><b>{p.name}</b><span>Մասնակից</span></div></article>)}</div> : <div className="empty"><Users size={32} /><b>Դեռ մասնակիցներ չկան</b><span>Դարձիր առաջին մասնակիցը։</span><button className="secondary" onClick={() => setTab("join")}>Մասնակցել</button></div>}
+      </section>}
+
+      {tab === "result" && <section className="panel-wrap result-wrap">
+        <div className="panel-head"><span className="eyebrow">ԳԱՂՏՆԻՔԻ ԲԱՑԱՀԱՅՏՈՒՄ</span><h2>Ո՞վ է քո Սանտան</h2><p>Մուտքագրիր գրանցման ժամանակ օգտագործած անունն ու ազգանունը։</p></div>
+        <div className="lookup">
+          <label>Քո անունը<input value={lookupName} onChange={e => setLookupName(e.target.value)} placeholder="Անուն և ազգանուն" /></label>
+          <button className="primary full" onClick={reveal} disabled={busy}>{busy ? "Ստուգվում է…" : "Բացել նվերը"} <Gift size={17} /></button>
+        </div>
+        {result && <div className="reveal-card"><div className="reveal-glow"></div><span>ԴՈՒ ՆՎԵՐ ԵՍ ՊԱՏՐԱՍՏՈՒՄ</span>{result.photo_url && <img src={result.photo_url} alt="" />}<h3>{result.name}</h3><p>{result.wish || "Ամենակարևորը՝ նվերը պատրաստիր սիրով։"}</p><div className="secret-note">Պահպանիր գաղտնիքը 🤫</div></div>}
+      </section>}
+
+      {tab === "admin" && <section className="panel-wrap">
+        <div className="panel-head"><span className="eyebrow">ԿԱԶՄԱԿԵՐՊԻՉ</span><h2>Կառավարման վահանակ</h2><p>Մուտքը պաշտպանված է Supabase Auth-ով։</p></div>
+        {!adminUser ? <div className="lookup admin-login">
+          <label>Էլ․ փոստ<input type="email" autoComplete="username" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} placeholder="name@example.com" /></label>
+          <label>Գաղտնաբառ<input type="password" autoComplete="current-password" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} placeholder="Առնվազն 12 նիշ" /></label>
+          <button className="primary full" onClick={signInAdmin} disabled={busy}>Մուտք գործել <ShieldCheck size={17} /></button>
+          <button className="secondary full" onClick={signUpAdmin} disabled={busy}>Ստեղծել կազմակերպչի հաշիվ</button>
+          <p className="privacy">Նոր հաշիվը դեռ կազմակերպչի իրավունք չի ստանում, մինչև այն չակտիվացվի։</p>
+        </div> : <>
+          <div className="admin-actions">
+            <div className="admin-stat"><b>{adminPeople.length}</b><span>մասնակից</span></div>
+            <div className="admin-stat"><b>{adminStatus === "drawn" ? "Կատարված" : "Սպասում է"}</b><span>վիճակահանություն</span></div>
+            <span className="admin-user">{adminUser}</span>
+            <button className="secondary" onClick={signOutAdmin}><LogOut size={16} /> Դուրս գալ</button>
+            <button className="primary" disabled={busy || adminStatus === "drawn" || adminPeople.length < 3} onClick={runDraw}>Կատարել վիճակահանություն <WandSparkles size={17} /></button>
+          </div>
+          <div className="admin-list">{adminPeople.map(p => <div className="admin-row" key={p.id}><div className="admin-person"><b>{p.name}</b><small>{p.wish || "Ցանկություն չի նշվել"}</small></div><button onClick={() => void deleteParticipant(p.id)} disabled={busy} title="Հեռացնել մասնակցին"><X size={16} /></button></div>)}</div>
+          {adminStatus === "drawn" && <div className="warning">Վիճակահանությունն ավարտված է։ Արդյունքները բացվում են միայն համապատասխան մասնակցի անունով։</div>}
+        </>}
+      </section>}
     </main>
-    <footer><div className="footer-brand"><Gift size={17}/> ԳԱՂՏՆԻ ՍԱՆՏԱ</div><span>Ստեղծված է տոնական տրամադրությամբ ✦</span><button className="admin-link" onClick={()=>setTab("admin")}>Կազմակերպիչ</button></footer>
-    {notice&&<div className="toast" role="status"><span>{notice}</span><button onClick={()=>setNotice("")}><X size={15}/></button></div>}
-    {revealed&&!db.drawn&&tab==="home"&&<div className="code-modal"><div className="modal-card"><button className="close" onClick={()=>setRevealed(null)}><X/></button><div className="modal-icon"><Gift size={28}/></div><span className="eyebrow">ԳՐԱՆՑՈՒՄԸ ՀԱՋՈՂՎԵՑ</span><h2>Քո հրավերի կոդը</h2><p>Պահիր այս կոդը։ Այն պետք է արդյունքը ստանալու համար։</p><div className="code-box">{revealed.code}</div><button className="primary full" onClick={()=>copyCode(revealed.code)}><Copy size={16}/> Պատճենել կոդը</button><button className="text-btn" onClick={()=>setRevealed(null)}>Փակել</button></div></div>}
-    <div className="demo-tag"><span></span> ՓՈՐՁՆԱԿԱՆ ՏԵՂԱՅԻՆ ՌԵԺԻՄ</div>
+
+    <footer><div className="footer-brand"><Gift size={17} /> ԳԱՂՏՆԻ ՍԱՆՏԱ</div><span>Ստեղծված է տոնական տրամադրությամբ ✦</span><button className="admin-link" onClick={() => setTab("admin")}>Կազմակերպիչ</button></footer>
+    {notice && <div className="toast" role="status"><span>{notice}</span><button onClick={() => setNotice("")}><X size={15} /></button></div>}
   </div>;
 }
