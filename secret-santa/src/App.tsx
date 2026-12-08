@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import imageCompression from "browser-image-compression";
 import {
-  ArrowRight, Camera, Check, Copy, Gift, LogOut, RefreshCw, ShieldCheck,
+  ArrowRight, Camera, Copy, Gift, LogOut, ShieldCheck,
   Sparkles, Users, WandSparkles, X
 } from "lucide-react";
 import { supabase, EVENT_CODE, PHOTO_BUCKET } from "./lib/supabase";
@@ -39,7 +39,6 @@ export default function App() {
   const [result, setResult] = useState<Participant | null>(null);
   const [adminEmail, setAdminEmail] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
-  const [setupKey, setSetupKey] = useState("");
   const [adminUser, setAdminUser] = useState<string | null>(null);
   const [adminPeople, setAdminPeople] = useState<AdminParticipant[]>([]);
   const [adminStatus, setAdminStatus] = useState<"registration" | "drawn">("registration");
