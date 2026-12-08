@@ -11,6 +11,21 @@ type Participant = { id: string; name: string; wish: string | null; photo_url: s
 type AdminParticipant = { id: string; name: string; wish: string | null; photo_path: string | null; created_at: string };
 type EventStatus = { valid: boolean; status?: "registration" | "drawn"; count?: number };
 const normaliseError = (error: unknown) => error instanceof Error ? error.message : "Սխալ տեղի ունեցավ։ Կրկին փորձեք։";
+const explainFunctionError = async (error: unknown) => {
+  if (error && typeof error === "object" && "context" in error) {
+    const context = (error as { context?: unknown }).context;
+    if (context instanceof Response) {
+      if (context.status === 429) return "Շատ փորձեր են կատարվել։ Սպասեք 10 րոպե և կրկին փորձեք։";
+      try {
+        const payload = await context.clone().json();
+        if (payload?.error === "rate_limited") return "Շատ փորձեր են կատարվել։ Սպասեք 10 րոպե և կրկին փորձեք։";
+        if (payload?.error === "not_drawn") return "Վիճակահանությունը դեռ չի կատարվել։";
+        if (payload?.error === "invalid_code") return "Հրավերի կոդը կամ անունը չի գտնվել։";
+      } catch { /* Keep the generic server error below. */ }
+    }
+  }
+  return humanError(normaliseError(error));
+};
 const humanError = (message: string) => {
   const m = message.toLowerCase();
   if (m.includes("name_taken") || m.includes("duplicate key")) return "Այս անունով մասնակից արդեն գրանցված է։";
@@ -60,7 +75,8 @@ export default function App() {
     const { data, error } = await supabase.functions.invoke("santa", {
       body: { action: "gallery", code: EVENT_CODE }
     });
-    if (error || data?.error) { show(data?.error === "rate_limited" ? "Շատ հարցումներ են կատարվել։ Փորձեք մի փոքր ուշ։" : "Մասնակիցների ցանկը բեռնել չհաջողվեց։"); return; }
+    if (error) { show(await explainFunctionError(error)); return; }
+    if (data?.error) { show(data.error === "rate_limited" ? "Շատ հարցումներ են կատարվել։ Սպասեք 10 րոպե։" : "Մասնակիցների ցանկը բեռնել չհաջողվեց։"); return; }
     setParticipants((data.participants ?? []) as Participant[]);
     setEvent((current) => ({ ...current, valid: true, status: data.status, count: data.participants?.length ?? 0 }));
   }, [show]);
@@ -137,7 +153,7 @@ export default function App() {
         throw new Error("Անունը չի գտնվել։ Ստուգեք գրությունը։");
       }
       setResult({ id: "result", name: data.name, wish: data.wish, photo_url: data.photo_url });
-    } catch (error) { show(humanError(normaliseError(error))); }
+    } catch (error) { show(await explainFunctionError(error)); }
     finally { setBusy(false); }
   };
 
