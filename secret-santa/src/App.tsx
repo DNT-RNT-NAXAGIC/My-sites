@@ -37,7 +37,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [lookupName, setLookupName] = useState("");
   const [result, setResult] = useState<Participant | null>(null);
-  const [adminEmail, setAdminEmail] = useState("");
+  const [adminEmail, setAdminEmail] = useState("thovhannisyan184@gmail.com");
   const [adminPassword, setAdminPassword] = useState("");
   const [adminUser, setAdminUser] = useState<string | null>(null);
   const [adminPeople, setAdminPeople] = useState<AdminParticipant[]>([]);
@@ -171,20 +171,6 @@ export default function App() {
     finally { setBusy(false); }
   };
 
-  const signUpAdmin = async () => {
-    if (busy) return;
-    if (!adminEmail.trim() || adminPassword.length < 12) {
-      show("Մուտքագրեք էլ․ փոստ և առնվազն 12 նիշանոց գաղտնաբառ։"); return;
-    }
-    setBusy(true);
-    try {
-      const { error } = await supabase.auth.signUp({ email: adminEmail.trim(), password: adminPassword });
-      if (error) throw error;
-      show("Հաշիվը ստեղծվեց։ Եթե էլ․ փոստի հաստատում պահանջվի, հաստատեք այն, ապա մուտք գործեք։ Կազմակերպչի իրավունքը դեռ պետք է ակտիվացվի։");
-    } catch (error) { show(humanError(normaliseError(error))); }
-    finally { setBusy(false); }
-  };
-
   const runDraw = async () => {
     if (busy) return;
     if (!window.confirm("Կատարե՞լ վիճակահանությունը։ Արդյունքները կպահպանվեն սերվերում։")) return;
@@ -284,11 +270,9 @@ export default function App() {
       {tab === "admin" && <section className="panel-wrap">
         <div className="panel-head"><span className="eyebrow">ԿԱԶՄԱԿԵՐՊԻՉ</span><h2>Կառավարման վահանակ</h2><p>Մուտքը պաշտպանված է Supabase Auth-ով։</p></div>
         {!adminUser ? <div className="lookup admin-login">
-          <label>Էլ․ փոստ<input type="email" autoComplete="username" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} placeholder="name@example.com" /></label>
+          <label>Կազմակերպչի էլ․ փոստ<input type="email" autoComplete="username" value={adminEmail} readOnly /></label>
           <label>Գաղտնաբառ<input type="password" autoComplete="current-password" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} placeholder="Առնվազն 12 նիշ" /></label>
           <button className="primary full" onClick={signInAdmin} disabled={busy}>Մուտք գործել <ShieldCheck size={17} /></button>
-          <button className="secondary full" onClick={signUpAdmin} disabled={busy}>Ստեղծել կազմակերպչի հաշիվ</button>
-          <p className="privacy">Նոր հաշիվը դեռ կազմակերպչի իրավունք չի ստանում, մինչև այն չակտիվացվի։</p>
         </div> : <>
           <div className="admin-actions">
             <div className="admin-stat"><b>{adminPeople.length}</b><span>մասնակից</span></div>
