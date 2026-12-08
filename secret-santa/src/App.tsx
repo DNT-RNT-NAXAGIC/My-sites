@@ -37,7 +37,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [lookupName, setLookupName] = useState("");
   const [result, setResult] = useState<Participant | null>(null);
-  const [adminEmail, setAdminEmail] = useState("thovhannisyan184@gmail.com");
+  const adminEmail = "thovhannisyan184@gmail.com";
   const [adminPassword, setAdminPassword] = useState("");
   const [adminUser, setAdminUser] = useState<string | null>(null);
   const [adminPeople, setAdminPeople] = useState<AdminParticipant[]>([]);
