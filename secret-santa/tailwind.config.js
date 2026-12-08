@@ -1,0 +1,2 @@
+/** @type {import('tailwindcss').Config} */
+export default { content: ['./index.html','./src/**/*.{ts,tsx}'], theme: { extend: { colors: { night:'#10162d', wine:'#6e203d', gold:'#d7b56d' }, fontFamily: { armenian:['Noto Sans Armenian','sans-serif'], serifArm:['Noto Serif Armenian','serif'] } } }, plugins: [] };
