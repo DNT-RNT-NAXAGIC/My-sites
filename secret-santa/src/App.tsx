@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import imageCompression from "browser-image-compression";
 import {
-  ArrowRight, Camera, Copy, Gift, LogOut, ShieldCheck,
+  ArrowRight, Copy, Gift, LogOut, ShieldCheck,
   Sparkles, Users, WandSparkles, X
 } from "lucide-react";
-import { supabase, EVENT_CODE, PHOTO_BUCKET } from "./lib/supabase";
+import { supabase, EVENT_CODE } from "./lib/supabase";
 
 type Tab = "home" | "join" | "people" | "result" | "admin";
 type Participant = { id: string; name: string; wish: string | null; photo_url: string | null };
@@ -46,8 +45,6 @@ export default function App() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [name, setName] = useState("");
   const [wish, setWish] = useState("");
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [lookupName, setLookupName] = useState("");
@@ -86,21 +83,7 @@ export default function App() {
     void refreshGallery();
   }, [refreshStatus, refreshGallery]);
 
-  useEffect(() => {
-    if (!photo) { setPhotoPreview(""); return; }
-    const url = URL.createObjectURL(photo);
-    setPhotoPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
-
   const sorted = useMemo(() => [...participants].sort((a, b) => a.name.localeCompare(b.name, "hy")), [participants]);
-
-  const selectPhoto = (file?: File) => {
-    if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { show("Ընտրեք JPG, PNG կամ WebP լուսանկար։"); return; }
-    if (file.size > 10 * 1024 * 1024) { show("Սկզբնական լուսանկարը պետք է լինի մինչև 10 ՄԲ։"); return; }
-    setPhoto(file);
-  };
 
   const register = async () => {
     if (busy) return;
@@ -109,29 +92,16 @@ export default function App() {
     if (wish.length > 300) { show("Ցանկությունը պետք է լինի մինչև 300 նիշ։"); return; }
     setBusy(true);
     try {
-      let photoPath: string | null = null;
-      if (photo) {
-        const compressed = await imageCompression(photo, {
-          maxSizeMB: 0.35, maxWidthOrHeight: 512, useWebWorker: true, fileType: "image/webp"
-        });
-        const fileName = `${crypto.randomUUID()}.webp`;
-        const { data: uploaded, error: uploadError } = await supabase.storage
-          .from(PHOTO_BUCKET)
-          .upload(fileName, compressed, { contentType: "image/webp", upsert: false });
-        if (uploadError) throw uploadError;
-        photoPath = uploaded.path;
-      }
-
       const { data, error } = await supabase.rpc("register_participant", {
         p_code: EVENT_CODE,
         p_name: cleanName,
         p_wish: wish.trim() || null,
-        p_photo_path: photoPath
+        p_photo_path: null
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
 
-      setName(""); setWish(""); setPhoto(null); setTab("home");
+      setName(""); setWish(""); setTab("home");
       show("Գրանցումը հաջողվեց։ Քո տվյալները պահպանված են ընդհանուր խաղում։");
       await refreshStatus();
       await refreshGallery();
@@ -258,16 +228,11 @@ export default function App() {
       {tab === "join" && <section className="panel-wrap">
         <div className="panel-head"><span className="eyebrow">ԳՐԱՆՑՈՒՄ</span><h2>Միացիր խաղին</h2><p>Լրացրու տվյալներդ։ Դրանք կպահպանվեն ընդհանուր խաղի սերվերում։</p></div>
         <div className="form-grid">
-          <div className="photo-upload">
-            <label htmlFor="photo-input" className="photo-drop">{photoPreview ? <img src={photoPreview} alt="Նախադիտում" /> : <><Camera size={28} /><b>Ավելացնել լուսանկար</b><span>Ոչ պարտադիր · JPG, PNG կամ WebP · մինչև 10 ՄԲ</span></>}</label>
-            <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => selectPhoto(e.target.files?.[0])} />
-            <small>Լուսանկար ավելացնելը պարտադիր չէ։ Կարող ես գրանցվել նաև առանց նկարի։</small>
-          </div>
           <div className="fields">
             <label>Անուն և ազգանուն<input value={name} onChange={e => setName(e.target.value)} placeholder="Օրինակ՝ Անի Հովհաննիսյան" maxLength={60} /></label>
             <label>Նվերի ցանկություն <span className="optional">ոչ պարտադիր</span><textarea value={wish} onChange={e => setWish(e.target.value)} maxLength={300} placeholder="Ի՞նչ նվեր կուզենայիր ստանալ։" /><small className="counter">{wish.length}/300</small></label>
             <button className="primary full" onClick={register} disabled={busy || event.status === "drawn"}>{busy ? "Պահպանվում է…" : "Գրանցվել"} <ArrowRight size={17} /></button>
-            <p className="privacy"><ShieldCheck size={15} /> Անունը պետք է եզակի լինի։ Լուսանկարը կարող ես չավելացնել։</p>
+            <p className="privacy"><ShieldCheck size={15} /> Անունը պետք է եզակի լինի։ Լուսանկար չի պահանջվում։</p>
           </div>
         </div>
       </section>}
