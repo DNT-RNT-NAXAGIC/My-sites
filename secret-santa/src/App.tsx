@@ -106,24 +106,27 @@ export default function App() {
     if (busy) return;
     const cleanName = name.trim().replace(/\s+/g, " ");
     if (cleanName.length < 2) { show("Մուտքագրեք ձեր անունն ու ազգանունը։"); return; }
-    if (!photo) { show("Ավելացրեք ձեր լուսանկարը։"); return; }
     if (wish.length > 300) { show("Ցանկությունը պետք է լինի մինչև 300 նիշ։"); return; }
     setBusy(true);
     try {
-      const compressed = await imageCompression(photo, {
-        maxSizeMB: 0.35, maxWidthOrHeight: 512, useWebWorker: true, fileType: "image/webp"
-      });
-      const fileName = `${crypto.randomUUID()}.webp`;
-      const { data: uploaded, error: uploadError } = await supabase.storage
-        .from(PHOTO_BUCKET)
-        .upload(fileName, compressed, { contentType: "image/webp", upsert: false });
-      if (uploadError) throw uploadError;
+      let photoPath: string | null = null;
+      if (photo) {
+        const compressed = await imageCompression(photo, {
+          maxSizeMB: 0.35, maxWidthOrHeight: 512, useWebWorker: true, fileType: "image/webp"
+        });
+        const fileName = `${crypto.randomUUID()}.webp`;
+        const { data: uploaded, error: uploadError } = await supabase.storage
+          .from(PHOTO_BUCKET)
+          .upload(fileName, compressed, { contentType: "image/webp", upsert: false });
+        if (uploadError) throw uploadError;
+        photoPath = uploaded.path;
+      }
 
       const { data, error } = await supabase.rpc("register_participant", {
         p_code: EVENT_CODE,
         p_name: cleanName,
         p_wish: wish.trim() || null,
-        p_photo_path: uploaded.path
+        p_photo_path: photoPath
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
@@ -256,15 +259,15 @@ export default function App() {
         <div className="panel-head"><span className="eyebrow">ԳՐԱՆՑՈՒՄ</span><h2>Միացիր խաղին</h2><p>Լրացրու տվյալներդ։ Դրանք կպահպանվեն ընդհանուր խաղի սերվերում։</p></div>
         <div className="form-grid">
           <div className="photo-upload">
-            <label htmlFor="photo-input" className="photo-drop">{photoPreview ? <img src={photoPreview} alt="Նախադիտում" /> : <><Camera size={28} /><b>Ավելացնել լուսանկար</b><span>JPG, PNG կամ WebP · մինչև 10 ՄԲ</span></>}</label>
+            <label htmlFor="photo-input" className="photo-drop">{photoPreview ? <img src={photoPreview} alt="Նախադիտում" /> : <><Camera size={28} /><b>Ավելացնել լուսանկար</b><span>Ոչ պարտադիր · JPG, PNG կամ WebP · մինչև 10 ՄԲ</span></>}</label>
             <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => selectPhoto(e.target.files?.[0])} />
-            <small>Լուսանկարը կսեղմվի և կպահպանվի մասնավոր պահոցում։</small>
+            <small>Լուսանկար ավելացնելը պարտադիր չէ։ Կարող ես գրանցվել նաև առանց նկարի։</small>
           </div>
           <div className="fields">
             <label>Անուն և ազգանուն<input value={name} onChange={e => setName(e.target.value)} placeholder="Օրինակ՝ Անի Հովհաննիսյան" maxLength={60} /></label>
             <label>Նվերի ցանկություն <span className="optional">ոչ պարտադիր</span><textarea value={wish} onChange={e => setWish(e.target.value)} maxLength={300} placeholder="Ի՞նչ նվեր կուզենայիր ստանալ։" /><small className="counter">{wish.length}/300</small></label>
             <button className="primary full" onClick={register} disabled={busy || event.status === "drawn"}>{busy ? "Պահպանվում է…" : "Գրանցվել"} <ArrowRight size={17} /></button>
-            <p className="privacy"><ShieldCheck size={15} /> Անունը պետք է եզակի լինի։ Լուսանկարը հասանելի է միայն ստորագրված հղմամբ։</p>
+            <p className="privacy"><ShieldCheck size={15} /> Անունը պետք է եզակի լինի։ Լուսանկարը կարող ես չավելացնել։</p>
           </div>
         </div>
       </section>}
