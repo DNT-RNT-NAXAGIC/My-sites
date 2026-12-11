@@ -134,3 +134,50 @@ footer{border-top-color:#d8b66c25}
 .o2,.o5{animation-delay:.8s}.o3,.o6{animation-delay:1.4s}
 @keyframes ornamentGlow{from{filter:brightness(.9);box-shadow:0 0 7px #f5cd75}to{filter:brightness(1.25);box-shadow:0 0 19px #f5cd75}}
 .gift-box-small{display:block}
+
+
+/* Final mobile layout override: put the tree before the headline */
+.hero{grid-template-areas:"copy art"}
+.hero-copy{grid-area:copy}
+.hero-art{grid-area:art}
+@media(max-width:900px){
+  .hero{
+    display:flex!important;
+    flex-direction:column!important;
+    align-items:stretch!important;
+    gap:0!important;
+    min-height:0!important;
+    padding:18px 18px 34px!important;
+  }
+  .hero-art{
+    order:0!important;
+    display:grid!important;
+    position:relative!important;
+    width:100%!important;
+    height:370px!important;
+    min-height:370px!important;
+    margin:0 auto 6px!important;
+    transform:none!important;
+    overflow:visible!important;
+  }
+  .hero-copy{
+    order:1!important;
+    width:100%!important;
+    max-width:none!important;
+    padding:0 2px!important;
+  }
+  .hero h1{font-size:clamp(48px,11vw,68px)!important;line-height:1.06!important;margin:14px 0 18px!important}
+  .hero .lead{font-size:14px!important;line-height:1.8!important}
+  .hero .hero-actions{margin-top:22px!important;gap:10px!important}
+  .hero .stats{margin-top:28px!important}
+  .hero .invite-strip{margin-top:20px!important}
+  .tree{transform:scale(.92)!important;transform-origin:center center!important}
+  .halo{width:320px!important;height:320px!important}
+}
+.photo-upload{min-width:0}
+.photo-drop{min-height:220px}
+.photo-upload .secondary{width:100%;margin-top:8px}
+@media(max-width:700px){
+  .form-grid{grid-template-columns:1fr!important;gap:22px!important;padding:20px!important}
+  .photo-drop{height:170px!important;min-height:170px!important}
+}
