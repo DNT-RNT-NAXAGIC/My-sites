@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import imageCompression from "browser-image-compression";
 import {
-  ArrowRight, Copy, Gift, LogOut, ShieldCheck,
+  ArrowRight, Camera, Copy, Gift, LogOut, ShieldCheck,
   Sparkles, Users, WandSparkles, X
 } from "lucide-react";
-import { supabase, EVENT_CODE } from "./lib/supabase";
+import { supabase, EVENT_CODE, PHOTO_BUCKET } from "./lib/supabase";
 
 type Tab = "home" | "join" | "people" | "result" | "admin";
 type Participant = { id: string; name: string; wish: string | null; photo_url: string | null };
@@ -45,6 +46,8 @@ export default function App() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [name, setName] = useState("");
   const [wish, setWish] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [lookupName, setLookupName] = useState("");
@@ -54,6 +57,20 @@ export default function App() {
   const [adminUser, setAdminUser] = useState<string | null>(null);
   const [adminPeople, setAdminPeople] = useState<AdminParticipant[]>([]);
   const [adminStatus, setAdminStatus] = useState<"registration" | "drawn">("registration");
+
+  useEffect(() => {
+    if (!photo) { setPhotoPreview(""); return; }
+    const url = URL.createObjectURL(photo);
+    setPhotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  const selectPhoto = (file?: File) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { show("Ընտրեք JPG, PNG կամ WebP լուսանկար։"); return; }
+    if (file.size > 10 * 1024 * 1024) { show("Լուսանկարը պետք է լինի մինչև 10 ՄԲ։"); return; }
+    setPhoto(file);
+  };
 
   const show = useCallback((message: string) => setNotice(message), []);
   useEffect(() => {
@@ -92,16 +109,28 @@ export default function App() {
     if (wish.length > 300) { show("Ցանկությունը պետք է լինի մինչև 300 նիշ։"); return; }
     setBusy(true);
     try {
+      let photoPath: string | null = null;
+      if (photo) {
+        const compressed = await imageCompression(photo, {
+          maxSizeMB: 0.35, maxWidthOrHeight: 512, useWebWorker: true, fileType: "image/webp"
+        });
+        const fileName = `${crypto.randomUUID()}.webp`;
+        const { data: uploaded, error: uploadError } = await supabase.storage
+          .from(PHOTO_BUCKET)
+          .upload(fileName, compressed, { contentType: "image/webp", upsert: false });
+        if (uploadError) throw uploadError;
+        photoPath = uploaded.path;
+      }
       const { data, error } = await supabase.rpc("register_participant", {
         p_code: EVENT_CODE,
         p_name: cleanName,
         p_wish: wish.trim() || null,
-        p_photo_path: null
+        p_photo_path: photoPath
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
 
-      setName(""); setWish(""); setTab("home");
+      setName(""); setWish(""); setPhoto(null); setTab("home");
       show("Գրանցումը հաջողվեց։ Քո տվյալները պահպանված են ընդհանուր խաղում։");
       await refreshStatus();
       await refreshGallery();
@@ -207,6 +236,7 @@ export default function App() {
 
     <main>
       {tab === "home" && <section className="hero">
+        <div className="hero-art"><div className="halo"></div><div className="star s1">✦</div><div className="star s2">✧</div><div className="tree" aria-label="Տոնական զարդարված տոնածառ"><div className="tree-top">✦</div><div className="tree-layer l1"></div><div className="tree-layer l2"></div><div className="tree-layer l3"></div><span className="tree-garland g1"></span><span className="tree-garland g2"></span><span className="tree-garland g3"></span><div className="tree-trunk"></div><span className="ornament o1"></span><span className="ornament o2"></span><span className="ornament o3"></span><span className="ornament o4"></span><span className="ornament o5"></span><span className="ornament o6"></span><span className="ornament o7"></span></div><div className="gift-box"><div className="ribbon"></div><div className="bow">∞</div></div><div className="gift-box gift-box-small"><div className="ribbon"></div><div className="bow">∞</div></div><div className="snow-glow"></div></div>
         <div className="hero-copy">
           <div className="eyebrow"><Sparkles size={14} /> ՏՈՆԱԿԱՆ ՀՐԱՎԵՐ</div>
           <h1>Նվիրիր<br /><em>գաղտնի</em> ժպիտ։</h1>
@@ -222,17 +252,24 @@ export default function App() {
           </div>
           <div className="invite-strip"><span>Խաղի կոդ՝ <b>{EVENT_CODE}</b></span><button onClick={copyInvite}><Copy size={15} /> Պատճենել հրավերը</button></div>
         </div>
-        <div className="hero-art"><div className="halo"></div><div className="star s1">✦</div><div className="star s2">✧</div><div className="tree" aria-label="Տոնական զարդարված տոնածառ"><div className="tree-top">✦</div><div className="tree-layer l1"></div><div className="tree-layer l2"></div><div className="tree-layer l3"></div><span className="tree-garland g1"></span><span className="tree-garland g2"></span><span className="tree-garland g3"></span><div className="tree-trunk"></div><span className="ornament o1"></span><span className="ornament o2"></span><span className="ornament o3"></span><span className="ornament o4"></span><span className="ornament o5"></span><span className="ornament o6"></span><span className="ornament o7"></span></div><div className="gift-box"><div className="ribbon"></div><div className="bow">∞</div></div><div className="gift-box gift-box-small"><div className="ribbon"></div><div className="bow">∞</div></div><div className="snow-glow"></div></div>
       </section>}
 
       {tab === "join" && <section className="panel-wrap">
         <div className="panel-head"><span className="eyebrow">ԳՐԱՆՑՈՒՄ</span><h2>Միացիր խաղին</h2><p>Լրացրու տվյալներդ։ Դրանք կպահպանվեն ընդհանուր խաղի սերվերում։</p></div>
         <div className="form-grid">
+          <div className="photo-upload">
+            <label htmlFor="participant-photo" className="photo-drop">
+              {photoPreview ? <img src={photoPreview} alt="Լուսանկարի նախադիտում" /> : <><Camera size={30} /><b>Ավելացնել լուսանկար</b><span>Ոչ պարտադիր · JPG, PNG կամ WebP</span></>}
+            </label>
+            <input id="participant-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => selectPhoto(e.target.files?.[0])} />
+            {photo && <button type="button" className="secondary" onClick={() => setPhoto(null)}>Հեռացնել լուսանկարը</button>}
+            <small>Լուսանկարը պարտադիր չէ։ Կարող ես գրանցվել նաև առանց դրա։</small>
+          </div>
           <div className="fields">
             <label>Անուն և ազգանուն<input value={name} onChange={e => setName(e.target.value)} placeholder="Օրինակ՝ Անի Հովհաննիսյան" maxLength={60} /></label>
             <label>Նվերի ցանկություն <span className="optional">ոչ պարտադիր</span><textarea value={wish} onChange={e => setWish(e.target.value)} maxLength={300} placeholder="Ի՞նչ նվեր կուզենայիր ստանալ։" /><small className="counter">{wish.length}/300</small></label>
             <button className="primary full" onClick={register} disabled={busy || event.status === "drawn"}>{busy ? "Պահպանվում է…" : "Գրանցվել"} <ArrowRight size={17} /></button>
-            <p className="privacy"><ShieldCheck size={15} /> Անունը պետք է եզակի լինի։ Լուսանկար չի պահանջվում։</p>
+            <p className="privacy"><ShieldCheck size={15} /> Անունը պետք է եզակի լինի։ Լուսանկարը պարտադիր չէ։</p>
           </div>
         </div>
       </section>}
